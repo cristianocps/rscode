@@ -147,11 +147,14 @@ impl Webview {
     /// window's), and the element a webview made by `new_element` shows as only resolves in the window that made
     /// it. The element is rebuilt for `window` around the same native webview, so the panel's body draws in the
     /// window it moved to instead of going blank. A no-op off macOS, where webviews are placed views.
-    pub fn reattach(&mut self, window: &mut gpui::Window, cx: &mut gpui::App) {
-        let _ = window;
-        let _ = cx;
+    pub fn reattach(&mut self, window: &mut gpui::Window, cx: &mut gpui::App) -> bool {
         #[cfg(target_os = "macos")]
-        self.native.reattach(window, cx);
+        return self.native.reattach(window, cx);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (window, cx);
+            true
+        }
     }
 
     /// The focus handle that gives an element's view the keyboard (`element`).

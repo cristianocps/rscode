@@ -53,10 +53,10 @@ impl Native {
     /// arrow there: GPUI's cursor rect covers the whole window.
     pub(super) fn element(window: &mut Window, cx: &mut App, resources: Rc<Resources>, url: String) -> Self {
         let view = web_view(resources, url);
+        let handle = Window::window_handle(window);
         // SAFETY: `view` is a live WKWebView, an NSView, made above and in no view hierarchy. GPUI retains it until the
         // last clone of the element drops; this file leaves its frame, hidden state and superview to GPUI then (`hide`,
         // `release_keyboard`, `Drop`).
-        let handle = Window::window_handle(window);
         match unsafe { NativeView::new(NonNull::from(&*view).cast(), window, cx) } {
             Ok(element) => Native { view, element: Some(element), window: Some(handle) },
             Err(_) => {
@@ -75,20 +75,21 @@ impl Native {
     /// `webviewEditor.ts` `claimWebview` for an element: the editor group the webview's panel moved to lives in
     /// another window, and a GPUI element only resolves in the window that made it. The element is rebuilt for
     /// `window` around the same WKWebView, so the panel's body draws the webview in the window it moved to.
-    pub(super) fn reattach(&mut self, window: &mut Window, cx: &mut App) {
-        if self.element.is_none() || self.window == Some(Window::window_handle(window)) {
-            return;
-        }
-        // The old element drops before the view is attached again: `NativeView::new` needs the view out of every
-        // view hierarchy, which this drop ensures — a draw's clones of the element die with its arena, so this
-        // handle's is the last — and the old attachment's drop would remove the view from the new window's
-        // hierarchy were it to run after the view was attached there.
-        self.element = None;
-        // SAFETY: `view` is a live WKWebView, an NSView, made by `new`/`element`, alive in `self`, and out of
-        // every view hierarchy now that the old element dropped. GPUI retains it until the last clone of the
-        // element drops; this file leaves its frame, hidden state and superview to GPUI then (`hide`,
-        // `release_keyboard`, `Drop`).
+    pub(super) fn reattach(&mut self, window: &mut Window, cx: &mut App) -> bool {
         let handle = Window::window_handle(window);
+        if self.window.is_none() || (self.window == Some(handle) && self.element.is_some()) {
+            return true;
+        }
+        // An old frame can still hold an element clone. Keep the window recorded until GPUI detaches
+        // the view so hide, release_keyboard and Drop leave it alone while another frame owns it.
+        self.element = None;
+        // SAFETY: self retains the WKWebView and this call runs on the AppKit main thread.
+        if unsafe { self.view.superview() }.is_some() {
+            window.request_animation_frame();
+            return false;
+        }
+        // SAFETY: self retains this WKWebView (an NSView) and it has no superview, checked above on
+        // the main thread. GPUI controls its frame, visibility and superview until the last clone drops.
         match unsafe { NativeView::new(NonNull::from(&*self.view).cast(), window, cx) } {
             Ok(element) => {
                 self.element = Some(element);
@@ -101,6 +102,7 @@ impl Native {
                 self.window = None;
             }
         }
+        true
     }
 
     /// The focus handle that gives the view the keyboard, for a webview made by `element`.
@@ -114,7 +116,7 @@ impl Native {
 
     pub(super) fn hide(&self) {
         // GPUI hides an element's view in a frame that does not paint it.
-        if self.element.is_some() || self.view.isHidden() {
+        if self.window.is_some() || self.view.isHidden() {
             return;
         }
         self.release_keyboard();
@@ -154,7 +156,7 @@ impl Native {
     /// Gives the keyboard back to GPUI's view, the view's superview. An element's view has it while its focus handle
     /// is focused, so GPUI moves it.
     pub(super) fn release_keyboard(&self) {
-        if self.element.is_some() {
+        if self.window.is_some() {
             return;
         }
         // SAFETY: the view is alive; its superview is GPUI's view or none.
@@ -285,7 +287,7 @@ impl Drop for Native {
         // SAFETY: removing a handler name is valid whether or not it is still registered.
         unsafe { content.removeScriptMessageHandlerForName(&NSString::from_str(MESSAGE_HANDLER)) };
         // GPUI detaches an element's view as the element drops, after this.
-        if self.element.is_none() {
+        if self.window.is_none() {
             self.release_keyboard();
             self.view.removeFromSuperview();
         }

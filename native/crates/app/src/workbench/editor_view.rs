@@ -102,9 +102,6 @@ impl Workbench {
     /// Settings or Keyboard Shortcuts editor when the active editor is one.
     pub(super) fn text_editor_part(&mut self, secondary: Option<gpui::AnyElement>, preferences: Option<gpui::AnyElement>, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let editor = self.editors.pane_editor().expect("text editor part is drawn only with an editor open");
-        // The shown editor's key, taken up front: the body's closures borrow `self` mutably, so the editor's borrow
-        // can't reach them.
-        let shown_editor = (editor.document().scheme.clone(), editor.document().path.clone(), editor.model_id);
         if !self.editor_groups.drawing_inactive {
             self.schedule_unusual_line_terminators_check(editor, window, cx);
             self.forget_action_bar_items(TAB_ACTIONS);
@@ -155,14 +152,15 @@ impl Workbench {
         if self.playground_active() {
             return part;
         }
-        if shown_editor.0 == super::modal_editor_group::PREFERENCES_EDITOR_SCHEME {
+        if editor.document().scheme == super::modal_editor_group::PREFERENCES_EDITOR_SCHEME {
             return part.children(preferences);
         }
-        if matches!(shown_editor.0.as_str(), super::extension_editor::EXTENSION_EDITOR_SCHEME | super::welcome_page::WALKTHROUGH_SCHEME | super::disassembly_view::DISASSEMBLY_SCHEME) {
+        if matches!(editor.document().scheme.as_str(), super::extension_editor::EXTENSION_EDITOR_SCHEME | super::welcome_page::WALKTHROUGH_SCHEME | super::disassembly_view::DISASSEMBLY_SCHEME) {
             return part;
         }
         // A restored webview whose extension is unavailable shows its error (webview_panels.rs).
         if self.shows_webview(editor) && editor.document().open_error.is_none() {
+            let shown_editor = (editor.document().scheme.clone(), editor.document().path.clone(), editor.model_id);
             return part.child(self.webview_editor_body(&shown_editor, window, cx));
         }
         if self.editors.active_tab().is_some_and(|tab| tab.document().scheme == crate::notebook::NOTEBOOK_EDITOR_SCHEME) {
@@ -171,7 +169,7 @@ impl Workbench {
         if self.editors.active_multi_diff().is_some() {
             return part;
         }
-        if shown_editor.0 == TERMINAL_EDITOR_SCHEME {
+        if editor.document().scheme == TERMINAL_EDITOR_SCHEME {
             return part.child(self.terminal_editor_body(editor, window, cx));
         }
         if editor.document().open_error.is_some() {

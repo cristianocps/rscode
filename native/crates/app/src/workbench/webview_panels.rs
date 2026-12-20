@@ -296,10 +296,8 @@ impl Workbench {
         // webviewEditor.ts `claimWebview` for the group that shows the panel: its editor may have moved to another
         // window (an auxiliary one's) since the webview was made, and a macOS element only draws in its own window.
         let claim = self.webview_panels.panels.iter_mut().find(|panel| panel.covers(shown));
-        if let Some(panel) = claim {
-            if let Some(webview) = &mut panel.webview {
-                webview.reattach(window, cx);
-            }
+        if claim.and_then(|panel| panel.webview.as_mut()).is_some_and(|webview| !webview.reattach(window, cx)) {
+            return div().flex_1().min_h_0();
         }
         self.webview_body(|panel| panel.covers(shown), self.color("editor.background"))
     }
